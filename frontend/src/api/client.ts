@@ -1,3 +1,4 @@
+import type { EncryptedSecretEnvelope } from '../utils/secretCrypto';
 import type {
   AuditLogItem,
   ConsoleTicket,
@@ -284,9 +285,19 @@ export const api = {
   adminDeleteOaClient: (clientId: number) =>
     req<any>(`/api/v1/admin/oa-clients/${clientId}`, { method: 'DELETE' }),
   adminAllVms: () => req<VmItem[]>('/api/v1/admin/vms'),
+  adminGetVmRootPassword: (vmId: number, client_public_key: string) =>
+    req<EncryptedSecretEnvelope>(`/api/v1/admin/vms/${vmId}/root-password`, {
+      method: 'POST',
+      body: JSON.stringify({ client_public_key }),
+    }),
   adminAllNats: () => req<NatMapping[]>('/api/v1/admin/nat-mappings'),
   adminOpenwrtRedirects: () => req<any[]>('/api/v1/admin/openwrt-redirects'),
   adminAllDbInstances: () => req<DbInstanceItem[]>('/api/v1/admin/db-instances'),
+  adminGetDbInstancePassword: (instId: number, client_public_key: string) =>
+    req<EncryptedSecretEnvelope>(`/api/v1/admin/db-instances/${instId}/password`, {
+      method: 'POST',
+      body: JSON.stringify({ client_public_key }),
+    }),
   adminDeleteDbInstance: (instId: number) =>
     req<any>(`/api/v1/admin/db-instances/${instId}`, { method: 'DELETE' }),
   adminDbBackups: () => req<any>('/api/v1/admin/db-backups'),

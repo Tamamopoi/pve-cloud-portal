@@ -12,7 +12,7 @@ from app.audit import record_audit
 from app.config import get_settings
 from app.models import DbInstance, NatMapping, User
 from app.schemas import DbInstanceOut, DbQuotaSummaryOut
-from app.security import generate_readable_password, validate_strong_password
+from app.security import encrypt_managed_secret, generate_readable_password, validate_strong_password
 from app.services.openwrt_client import OpenWrtError, openwrt_client
 from app.services.vm_manager import _alloc_lock as _port_alloc_lock
 
@@ -143,6 +143,7 @@ def serialize_db_instance(
     live: dict[str, Any] | None = None,
     owner_username: str | None = None,
     owner_employee_id: str | None = None,
+    include_password_meta: bool = False,
 ) -> DbInstanceOut:
     wan_ip = settings.openwrt_wan_ip
     status = inst.status
@@ -185,6 +186,7 @@ def serialize_db_instance(
         uci_section=inst.uci_section,
         container_name=inst.container_name,
         username=inst.username,
+        has_password=bool(inst.password_enc) if include_password_meta else False,
         allow_external=bool(inst.allow_external),
         status=status,
         last_error=inst.last_error,
@@ -365,6 +367,7 @@ async def create_db_instance(
         nat_created = True
 
         inst.status = "running"
+        inst.password_enc = encrypt_managed_secret(final_password, aad=f"db:{inst.id}")
         inst.last_error = None
         db.commit()
         db.refresh(inst)
@@ -472,6 +475,8 @@ async def reset_db_password(
         {"id": inst.id, "engine": inst.engine, "password": final_pwd},
         60.0,
     )
+    inst.password_enc = encrypt_managed_secret(final_pwd, aad=f"db:{inst.id}")
+    db.commit()
     record_audit(
         db,
         actor_type=actor_type,

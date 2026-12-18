@@ -94,7 +94,12 @@ def serialize_nat(mapping: NatMapping, lan_ip: str | None = None) -> NatMappingO
     )
 
 
-def serialize_vm(vm: VM, runtime: VmRuntimeStats | None = None, owner_username: str | None = None) -> VmOut:
+def serialize_vm(
+    vm: VM,
+    runtime: VmRuntimeStats | None = None,
+    owner_username: str | None = None,
+    include_password_meta: bool = False,
+) -> VmOut:
     nats = [serialize_nat(m, lan_ip=vm.lan_ip) for m in sorted(vm.nat_mappings, key=lambda x: (not x.is_ssh, x.id))]
     ssh_port = vm.ssh_wan_port
     if ssh_port is None:
@@ -124,6 +129,7 @@ def serialize_vm(vm: VM, runtime: VmRuntimeStats | None = None, owner_username: 
         wan_ip=settings.openwrt_wan_ip,
         ssh_wan_port=ssh_port,
         ssh_command=ssh_cmd,
+        has_root_password=bool(vm.root_password_enc) if include_password_meta else False,
         status=effective_status,
         last_error=vm.last_error,
         created_at=vm.created_at,

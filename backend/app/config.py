@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:////var/lib/pve-portal/portal.db"
     jwt_secret: str = "change-me-in-production"
     jwt_expire_hours: int = 24
+    secret_encryption_key: str = ""
     cors_allowed_origins: str = ""
 
     # Proxmox VE

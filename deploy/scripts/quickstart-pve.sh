@@ -326,6 +326,7 @@ fi
 PORTAL_ROOT_PWD="$(gen_strong_pwd 14)"
 ADMIN_INIT_PWD="$(gen_strong_pwd 14)"
 JWT_SECRET="$(gen_hex 32)"
+SECRET_ENCRYPTION_KEY="$(gen_hex 32)"
 OA_TOKEN="oa_$(gen_hex 24)"
 OA_HMAC_SECRET="$(gen_hex 32)"
 
@@ -381,6 +382,7 @@ APP_ENV=production
 DATABASE_URL=sqlite:////var/lib/pve-portal/portal.db
 JWT_SECRET=${JWT_SECRET}
 JWT_EXPIRE_HOURS=24
+SECRET_ENCRYPTION_KEY=${SECRET_ENCRYPTION_KEY}
 PVE_HOST=https://${PVE_HOST_IP}:${PVE_API_PORT}
 PVE_NODE=${PVE_NODE}
 PVE_VERIFY_SSL=false

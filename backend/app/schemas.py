@@ -362,6 +362,7 @@ class VmOut(BaseModel):
     wan_ip: str = ""
     ssh_wan_port: int | None = None
     ssh_command: str | None = None
+    has_root_password: bool = False
     status: str
     last_error: str | None = None
     created_at: datetime
@@ -536,6 +537,7 @@ class DbInstanceOut(BaseModel):
     uci_section: str
     container_name: str
     username: str
+    has_password: bool = False
     allow_external: bool = False
     status: str
     last_error: str | None = None
@@ -652,6 +654,17 @@ class AuditLogOut(BaseModel):
     detail: str | None = None
     ip_address: str | None = None
     created_at: datetime
+
+
+class EncryptedSecretRequest(BaseModel):
+    client_public_key: str = Field(..., min_length=40, max_length=64, description="Base64 编码的 32 字节临时 X25519 公钥")
+
+
+class EncryptedSecretEnvelopeOut(BaseModel):
+    alg: str
+    server_public_key: str
+    nonce: str
+    ciphertext: str
 
 
 class PlatformLimitsOut(BaseModel):

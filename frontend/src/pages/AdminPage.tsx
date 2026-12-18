@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import type { AuditLogItem, DbInstanceItem, InviteItem, NatMapping, OaClientCreated, OaClientItem, User, VmItem } from '../types';
 import { formatBytes, formatSizeMb } from '../utils/password';
 import { copyToClipboard } from '../utils/clipboard';
+import { SecretPasswordCell } from '../components/SecretPasswordCell';
 
 export const AdminPage: React.FC = () => {
   const [tab, setTab] = useState<'invites' | 'users' | 'oa' | 'vms' | 'dbaas' | 'nats' | 'audit'>('invites');
@@ -37,6 +38,7 @@ export const AdminPage: React.FC = () => {
   const [oaScope, setOaScope] = useState<'bot_only' | 'full_admin'>('bot_only');
   const [newOaCred, setNewOaCred] = useState<OaClientCreated | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [refreshSeq, setRefreshSeq] = useState(0);
 
   const load = async () => {
     setErr(null);
@@ -63,6 +65,7 @@ export const AdminPage: React.FC = () => {
       setAllNats(nats);
       setOpenwrtRules(ow);
       setLogs(al);
+      setRefreshSeq((n) => n + 1);
     } catch (e: any) {
       setErr(e.message);
     }
@@ -459,6 +462,7 @@ export const AdminPage: React.FC = () => {
                 <th className="px-4 py-2.5">规格</th>
                 <th className="px-4 py-2.5">内网 IP</th>
                 <th className="px-4 py-2.5">SSH 映射</th>
+                <th className="px-4 py-2.5">Root 密码</th>
                 <th className="px-4 py-2.5">状态</th>
               </tr>
             </thead>
@@ -470,6 +474,15 @@ export const AdminPage: React.FC = () => {
                   <td className="px-4 py-2.5 font-mono text-xs">{v.cores}C / {v.memory_mb / 1024}G / {v.disk_gb}G</td>
                   <td className="px-4 py-2.5 font-mono text-xs">{v.lan_ip}</td>
                   <td className="px-4 py-2.5 font-mono text-xs text-emerald-300">{v.ssh_wan_port ? `${v.wan_ip}:${v.ssh_wan_port}` : '-'}</td>
+                  <td className="px-4 py-2.5 whitespace-nowrap">
+                    <SecretPasswordCell
+                      hasPassword={v.has_root_password}
+                      aad={`vm:${v.id}`}
+                      fetchEncrypted={(pub) => api.adminGetVmRootPassword(v.id, pub)}
+                      refreshKey={refreshSeq}
+                      onError={(m) => setErr(m)}
+                    />
+                  </td>
                   <td className="px-4 py-2.5 text-xs">{v.status}</td>
                 </tr>
               ))}
@@ -571,6 +584,7 @@ export const AdminPage: React.FC = () => {
                   <th className="px-4 py-2.5">ID / 实例</th>
                   <th className="px-4 py-2.5">所属用户</th>
                   <th className="px-4 py-2.5">OpenWrt 入口</th>
+                  <th className="px-4 py-2.5">Root 密码</th>
                   <th className="px-4 py-2.5">实时用量 / 配额</th>
                   <th className="px-4 py-2.5">策略 / 状态</th>
                   <th className="px-4 py-2.5 text-right">操作</th>
@@ -584,6 +598,15 @@ export const AdminPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-2.5 text-slate-300">{d.owner_username || d.user_id}</td>
                     <td className="px-4 py-2.5 font-mono text-xs text-emerald-300">{d.wan_ip}:{d.wan_port}</td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      <SecretPasswordCell
+                        hasPassword={d.has_password}
+                        aad={`db:${d.id}`}
+                        fetchEncrypted={(pub) => api.adminGetDbInstancePassword(d.id, pub)}
+                        refreshKey={refreshSeq}
+                        onError={(m) => setErr(m)}
+                      />
+                    </td>
                     <td className="px-4 py-2.5 font-mono text-xs">
                       {formatBytes(d.used_bytes)} / {formatSizeMb(d.quota_mb)}
                     </td>
@@ -610,7 +633,7 @@ export const AdminPage: React.FC = () => {
                 ))}
                 {allDbs.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">暂无数据库或缓存实例</td>
+                    <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500">暂无数据库或缓存实例</td>
                   </tr>
                 )}
               </tbody>

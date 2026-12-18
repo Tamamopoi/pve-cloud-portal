@@ -2,7 +2,7 @@ import asyncio
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.audit import record_audit
@@ -12,6 +12,8 @@ from app.routers.helpers import client_ip_from_request, serialize_nat, serialize
 from app.schemas import (
     AuditLogOut,
     DbInstanceOut,
+    EncryptedSecretEnvelopeOut,
+    EncryptedSecretRequest,
     InviteCreateRequest,
     InviteOut,
     NatMappingOut,
@@ -24,7 +26,14 @@ from app.schemas import (
     UserOut,
     VmOut,
 )
-from app.security import bump_token_version, get_current_admin, hash_password, sha256_hex
+from app.security import (
+    bump_token_version,
+    decrypt_managed_secret,
+    encrypt_secret_for_transit,
+    get_current_admin,
+    hash_password,
+    sha256_hex,
+)
 from app.services.dbaas_manager import (
     delete_db_instance,
     fetch_live_stats_map,
@@ -427,7 +436,50 @@ def admin_delete_oa_client(
 @router.get("/vms", response_model=list[VmOut])
 def admin_list_all_vms(_admin: User = Depends(get_current_admin), db: Session = Depends(get_db)):
     vms = db.query(VM).options(joinedload(VM.nat_mappings), joinedload(VM.owner)).order_by(VM.id.desc()).all()
-    return [serialize_vm(vm) for vm in vms]
+    return [serialize_vm(vm, include_password_meta=True) for vm in vms]
+
+
+@router.post("/vms/{vm_id}/root-password", response_model=EncryptedSecretEnvelopeOut)
+def admin_get_vm_root_password(
+    vm_id: int,
+    payload: EncryptedSecretRequest,
+    request: Request,
+    response: Response,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    vm = db.get(VM, vm_id)
+    if not vm:
+        raise HTTPException(status_code=404, detail="虚拟机不存在")
+    if not vm.root_password_enc:
+        raise HTTPException(status_code=404, detail="该虚拟机暂无通过平台记录的 root 密码")
+    try:
+        plaintext = decrypt_managed_secret(vm.root_password_enc, aad=f"vm:{vm.id}")
+        if not plaintext:
+            raise HTTPException(status_code=404, detail="该虚拟机暂无通过平台记录的 root 密码")
+        envelope = encrypt_secret_for_transit(
+            plaintext,
+            client_public_key_b64=payload.client_public_key,
+            aad=f"vm:{vm.id}",
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    record_audit(
+        db,
+        actor_type="admin",
+        actor_id=admin.username,
+        action="admin.vm.read_root_password",
+        target_type="vm",
+        target_id=vm.id,
+        detail={"vmid": vm.vmid, "name": vm.name},
+        ip_address=client_ip_from_request(request),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return EncryptedSecretEnvelopeOut(**envelope)
 
 
 @router.get("/nat-mappings", response_model=list[NatMappingOut])
@@ -445,7 +497,50 @@ async def admin_list_openwrt_redirects(_admin: User = Depends(get_current_admin)
 async def admin_list_all_db_instances(_admin: User = Depends(get_current_admin), db: Session = Depends(get_db)):
     items = db.query(DbInstance).options(joinedload(DbInstance.owner)).order_by(DbInstance.id.desc()).all()
     live_map = await fetch_live_stats_map(items)
-    return [serialize_db_instance(i, live=live_map.get(i.id)) for i in items]
+    return [serialize_db_instance(i, live=live_map.get(i.id), include_password_meta=True) for i in items]
+
+
+@router.post("/db-instances/{inst_id}/password", response_model=EncryptedSecretEnvelopeOut)
+def admin_get_db_instance_password(
+    inst_id: int,
+    payload: EncryptedSecretRequest,
+    request: Request,
+    response: Response,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    inst = db.get(DbInstance, inst_id)
+    if not inst:
+        raise HTTPException(status_code=404, detail="数据库/缓存实例不存在")
+    if not inst.password_enc:
+        raise HTTPException(status_code=404, detail="该实例暂无通过平台记录的密码")
+    try:
+        plaintext = decrypt_managed_secret(inst.password_enc, aad=f"db:{inst.id}")
+        if not plaintext:
+            raise HTTPException(status_code=404, detail="该实例暂无通过平台记录的密码")
+        envelope = encrypt_secret_for_transit(
+            plaintext,
+            client_public_key_b64=payload.client_public_key,
+            aad=f"db:{inst.id}",
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    record_audit(
+        db,
+        actor_type="admin",
+        actor_id=admin.username,
+        action="admin.db.read_password",
+        target_type="db_instance",
+        target_id=inst.id,
+        detail={"engine": inst.engine, "name": inst.name},
+        ip_address=client_ip_from_request(request),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return EncryptedSecretEnvelopeOut(**envelope)
 
 
 @router.delete("/db-instances/{inst_id}")

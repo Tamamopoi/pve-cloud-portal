@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import secrets
@@ -7,6 +8,10 @@ from typing import Any
 
 import bcrypt
 import jwt
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import IntegrityError
@@ -67,6 +72,95 @@ def sha256_hex(data: bytes | str) -> str:
     if isinstance(data, str):
         data = data.encode("utf-8")
     return hashlib.sha256(data).hexdigest()
+
+
+# ---------- Managed Secret Encryption (At-Rest AES-256-GCM & In-Transit X25519+ChaCha20-Poly1305) ----------
+
+SECRET_AT_REST_PREFIX = "enc:v1:"
+SECRET_TRANSIT_ALG = "X25519-HKDF-SHA256-CHACHA20POLY1305"
+
+
+def _derive_at_rest_key() -> bytes:
+    """Derive 32-byte AES-256-GCM key from dedicated SECRET_ENCRYPTION_KEY (or fallback HKDF from JWT_SECRET)."""
+    raw_secret = settings.secret_encryption_key.strip()
+    if raw_secret:
+        ikm = raw_secret.encode("utf-8")
+        info = b"pve-portal-secret-at-rest-key-v1"
+    else:
+        ikm = settings.jwt_secret.encode("utf-8")
+        info = b"pve-portal-secret-at-rest-jwt-fallback-v1"
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=b"pve-portal-secret-at-rest-salt-v1",
+        info=info,
+    ).derive(ikm)
+
+
+def encrypt_managed_secret(plaintext: str, *, aad: str) -> str:
+    """Encrypt a managed VM/DB password for SQLite storage using AES-256-GCM with random nonce & row-bound AAD."""
+    key = _derive_at_rest_key()
+    nonce = secrets.token_bytes(12)
+    ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), aad.encode("utf-8"))
+    token = base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
+    return f"{SECRET_AT_REST_PREFIX}{token}"
+
+
+def decrypt_managed_secret(ciphertext_token: str | None, *, aad: str) -> str | None:
+    """Decrypt a managed VM/DB password from SQLite storage. Rejects unencrypted or tampered payloads."""
+    if not ciphertext_token:
+        return None
+    if not ciphertext_token.startswith(SECRET_AT_REST_PREFIX):
+        raise ValueError("密码密文格式无效")
+    try:
+        raw = base64.urlsafe_b64decode(ciphertext_token[len(SECRET_AT_REST_PREFIX) :].encode("ascii"))
+        if len(raw) < 28:
+            raise ValueError("ciphertext too short")
+        nonce, ct = raw[:12], raw[12:]
+        key = _derive_at_rest_key()
+        pt = AESGCM(key).decrypt(nonce, ct, aad.encode("utf-8"))
+        return pt.decode("utf-8")
+    except Exception as exc:
+        raise ValueError("密码解密失败（加密密钥不匹配或密文已损坏）") from exc
+
+
+def encrypt_secret_for_transit(plaintext: str, *, client_public_key_b64: str, aad: str) -> dict[str, str]:
+    """Encrypt a secret for one-time admin display using ephemeral X25519 + HKDF-SHA256 + ChaCha20-Poly1305."""
+    try:
+        client_pub_bytes = base64.b64decode(client_public_key_b64.strip(), validate=True)
+    except Exception as exc:
+        raise ValueError("无效的客户端临时公钥编码") from exc
+    if len(client_pub_bytes) != 32:
+        raise ValueError("客户端临时公钥长度必须为 32 字节")
+
+    try:
+        client_pub = X25519PublicKey.from_public_bytes(client_pub_bytes)
+        server_priv = X25519PrivateKey.generate()
+        server_pub_bytes = server_priv.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        shared_secret = server_priv.exchange(client_pub)
+    except Exception as exc:
+        raise ValueError("无效的 X25519 客户端公钥") from exc
+
+    if not any(shared_secret):
+        raise ValueError("拒绝弱公钥（全零共享密钥）")
+
+    transit_key = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=server_pub_bytes + client_pub_bytes,
+        info=b"pve-portal-secret-transit-v1",
+    ).derive(shared_secret)
+    nonce = secrets.token_bytes(12)
+    ct = ChaCha20Poly1305(transit_key).encrypt(nonce, plaintext.encode("utf-8"), aad.encode("utf-8"))
+    return {
+        "alg": SECRET_TRANSIT_ALG,
+        "server_public_key": base64.b64encode(server_pub_bytes).decode("ascii"),
+        "nonce": base64.b64encode(nonce).decode("ascii"),
+        "ciphertext": base64.b64encode(ct).decode("ascii"),
+    }
 
 
 # ---------- JWT Auth for Web Users & Admins ----------

@@ -89,6 +89,7 @@ export interface VmItem {
   wan_ip: string;
   ssh_wan_port?: number | null;
   ssh_command?: string | null;
+  has_root_password?: boolean;
   status: string;
   last_error?: string | null;
   created_at: string;
@@ -178,6 +179,7 @@ export interface DbInstanceItem {
   uci_section: string;
   container_name: string;
   username: string;
+  has_password?: boolean;
   allow_external: boolean;
   status: string;
   last_error?: string | null;

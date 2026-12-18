@@ -131,7 +131,7 @@ description: 用于 AI Agent Harness 客户端（Antigravity / Claude Code / Cur
 ### Stage 4：创建 PVE API 凭证并部署 Portal 虚拟机（`VM 203`）
 
 1. 在 PVE 使用内置 `pveum` 创建专用服务账号 `pve-portal@pve`（`Administrator` 角色）与无权限分离的 API Token `pve-portal@pve!portal`（`--privsep 0`）。
-2. 生成随机强密钥：`JWT_SECRET`（32 字节 hex）、`ADMIN_INIT_PWD`（14 位强密）、`OA_TOKEN`（`oa_` + 24 字节 hex）、`OA_HMAC_SECRET`（32 字节 hex）、`PORTAL_ROOT_PWD`（14 位强密）。
+2. 生成随机强密钥：`JWT_SECRET`（32 字节 hex）、`SECRET_ENCRYPTION_KEY`（32 字节 hex，用于 SQLite 托管密码静态加密）、`ADMIN_INIT_PWD`（14 位强密）、`OA_TOKEN`（`oa_` + 24 字节 hex）、`OA_HMAC_SECRET`（32 字节 hex）、`PORTAL_ROOT_PWD`（14 位强密）。
 3. 从 `VM 9000` 克隆 `VM 203`（`pve-portal`，`4C / 8G / 40G`，`vmbr1`，静态 IP `192.168.100.2/24`，网关 `192.168.100.1`，`--onboot 1 --startup "order=2,up=10"`）并开机等待 `qm agent 203 ping` 成功。
 4. 通过 `qm guest exec 203` 注入部署 SSH 公钥，并在 `VM 203` 内生成 `VM 203 -> VM 205` 专用 SSH 密钥 `/etc/pve-portal/dbaas_id_ed25519`。
 5. **直接从本机将项目代码打包上传至 `VM 203`**（`scp -P 2222 ... root@<OPENWRT_WAN_IP>:/tmp/portal_bundle.tar.gz`，**不经由 PVE 宿主机 `/opt/`**），在 **`VM 203` 内部**完成：

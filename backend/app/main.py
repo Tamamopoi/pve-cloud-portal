@@ -44,10 +44,18 @@ def _migrate_sqlite_schema():
             if "max_vms" not in cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN max_vms INTEGER NOT NULL DEFAULT 5"))
                 logger.info("Migrated users table: added max_vms")
+        vm_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(vms)")).fetchall()}
+        if vm_cols and "root_password_enc" not in vm_cols:
+            conn.execute(text("ALTER TABLE vms ADD COLUMN root_password_enc TEXT"))
+            logger.info("Migrated vms table: added root_password_enc")
         db_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(db_instances)")).fetchall()}
-        if db_cols and "allow_external" not in db_cols:
-            conn.execute(text("ALTER TABLE db_instances ADD COLUMN allow_external BOOLEAN NOT NULL DEFAULT 0"))
-            logger.info("Migrated db_instances table: added allow_external")
+        if db_cols:
+            if "allow_external" not in db_cols:
+                conn.execute(text("ALTER TABLE db_instances ADD COLUMN allow_external BOOLEAN NOT NULL DEFAULT 0"))
+                logger.info("Migrated db_instances table: added allow_external")
+            if "password_enc" not in db_cols:
+                conn.execute(text("ALTER TABLE db_instances ADD COLUMN password_enc TEXT"))
+                logger.info("Migrated db_instances table: added password_enc")
         oa_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(oa_api_clients)")).fetchall()}
         if oa_cols and "scope" not in oa_cols:
             conn.execute(text("ALTER TABLE oa_api_clients ADD COLUMN scope VARCHAR(32) NOT NULL DEFAULT 'bot_only'"))

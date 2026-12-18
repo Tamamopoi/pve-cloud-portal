@@ -8,7 +8,7 @@ from app.audit import record_audit
 from app.config import get_settings
 from app.database import db_session
 from app.models import DbInstance, Job, NatMapping, OsTemplate, User, VM
-from app.security import validate_strong_password
+from app.security import encrypt_managed_secret, validate_strong_password
 from app.services.openwrt_client import OpenWrtError, openwrt_client
 from app.services.pve_client import PveError, pve_client
 
@@ -208,6 +208,7 @@ async def initiate_create_vm(
         )
         db.add(vm)
         db.flush()
+        vm.root_password_enc = encrypt_managed_secret(root_password, aad=f"vm:{vm.id}")
 
         ssh_mapping = NatMapping(
             vm_id=vm.id,
@@ -501,6 +502,7 @@ async def _run_reinstall_vm_job(
         )
         if settings.pve_vm_firewall_enabled:
             await pve_client.configure_vm_ip_mac_filter(vmid, lan_ip)
+        _update_vm(vm_id, root_password_enc=encrypt_managed_secret(root_password, aad=f"vm:{vm_id}"))
 
         if disk_gb > 32:
             _update_job(job_id, progress=85, message=f"正在扩容系统盘至 {disk_gb}G...")
@@ -563,6 +565,9 @@ async def reset_vm_root_password(
                 await asyncio.sleep(2.0)
         if not applied_live:
             raise RuntimeError(f"Cloud-Init 密码已更新，但 Guest Agent 实时改密失败（请确认虚拟机已完成开机）: {last_err}")
+
+    vm.root_password_enc = encrypt_managed_secret(new_password, aad=f"vm:{vm.id}")
+    db.commit()
 
     record_audit(
         db,

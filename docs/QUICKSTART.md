@@ -249,7 +249,7 @@ AI 会自动完成：**只读预检（`preflight.sh`）→ 呈报方案等你确
    # 4) 复制并填写环境配置（必填：随机 JWT_SECRET、PVE 地址与 Token、OpenWrt 密码、管理员初始密码、OA 密钥、PROTECTED_VMIDS）
    cp /opt/pve-portal/deploy/.env.example /etc/pve-portal/.env
    # 可用下面命令生成 32 字节随机十六进制密钥：
-   python3 -c 'import secrets; print("JWT_SECRET=" + secrets.token_hex(32)); print("INITIAL_OA_TOKEN=oa_" + secrets.token_hex(24)); print("INITIAL_OA_HMAC_SECRET=" + secrets.token_hex(32))'
+   python3 -c 'import secrets; print("JWT_SECRET=" + secrets.token_hex(32)); print("SECRET_ENCRYPTION_KEY=" + secrets.token_hex(32)); print("INITIAL_OA_TOKEN=oa_" + secrets.token_hex(24)); print("INITIAL_OA_HMAC_SECRET=" + secrets.token_hex(32))'
    vim /etc/pve-portal/.env
 
    # 5) 安装 Nginx 反向代理与非 root 沙箱 systemd 服务
