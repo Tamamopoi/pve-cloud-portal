@@ -1,0 +1,28 @@
+[Unit]
+Description=PVE Cloud Self-Service Portal API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pve-portal
+Group=pve-portal
+WorkingDirectory=/opt/pve-portal/backend
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/pve-portal/.env
+ExecStart=/opt/pve-portal/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=3
+
+# Systemd Sandboxing (Least Privilege)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/pve-portal
+
+[Install]
+WantedBy=multi-user.target

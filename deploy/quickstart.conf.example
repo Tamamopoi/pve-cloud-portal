@@ -1,0 +1,65 @@
+# =============================================================================
+# PVE 自助云主机 + 部门 MySQL/Redis 平台 · 一键部署配置文件
+# 使用方法：
+#   cp deploy/quickstart.conf.example deploy/quickstart.conf
+#   vim deploy/quickstart.conf
+#   bash deploy/scripts/quickstart-pve.sh deploy/quickstart.conf
+# =============================================================================
+
+# --- 1. Proxmox VE 宿主机基本信息 ---
+PVE_HOST_IP="10.0.0.10"            # PVE 管理网 IP（用于 Portal 连接 8006 API）
+PVE_API_PORT="8006"
+PVE_NODE=""                        # 留空自动取当前宿主机 hostname（如 pve）
+
+# --- 2. 网络规划 ---
+WAN_BRIDGE="vmbr0"                 # 宿主机已有的上联公司内网网桥
+LAN_BRIDGE="vmbr1"                 # 脚本将自动创建的内部隔离网桥（供员工 VM / Portal / DBaaS 使用）
+OPENWRT_WAN_IP="10.0.0.20"         # 分配给 OpenWrt 的 1 个公司内网静态 IP（同时作为平台访问入口）
+WAN_PREFIX="24"                    # 公司内网子网掩码位数（如 24）
+WAN_GATEWAY="10.0.0.1"             # 公司内网网关
+WAN_DNS="223.5.5.5 119.29.29.29"
+
+LAN_SUBNET_PREFIX="192.168.100"    # 内部隔离网段前缀（固定使用 .1=OpenWrt, .2=Portal, .3=DBaaS, .10~99=员工VM）
+
+# --- 3. 存储池规划（可通过 `pvesm status` 查看） ---
+SYSTEM_STORAGE="local-lvm"         # 建议 SSD 存储：存放模板 9000、OpenWrt、Portal、DBaaS 系统与数据盘
+VM_STORAGE="local-lvm2"            # 大容量存储（如只有 1 个存储池，可与 SYSTEM_STORAGE 填相同值）
+BACKUP_STORAGE="local-lvm2"        # DBaaS 独立备份盘所在存储（建议与 SYSTEM_STORAGE 物理跨盘）
+
+# --- 4. 平台基础设施 VMID（如与现有 VM 冲突可按需调整） ---
+TEMPLATE_VMID="9000"               # Ubuntu 24.04 Cloud-Init 模板
+OPENWRT_VMID="204"                 # OpenWrt NAT 网关
+PORTAL_VMID="203"                  # Portal Web/API 宿主机
+DBAAS_VMID="205"                   # 部门 MySQL / Redis 宿主机
+EXTRA_PROTECTED_VMIDS=""           # 额外需保护禁止平台操作的已有 VMID，逗号分隔，如 "100,101"
+
+# --- 5. 资源规格（可按宿主机硬件酌情调小或调大） ---
+OPENWRT_CORES="2"
+OPENWRT_MEMORY_MB="4096"
+
+PORTAL_CORES="4"
+PORTAL_MEMORY_MB="8192"
+PORTAL_DISK_GB="40"
+
+ENABLE_DBAAS="true"                # 是否一并部署部门 MySQL / Redis 自助宿主机（true / false）
+DBAAS_CORES="16"                   # 若宿主机核数较少可改为 4 或 8
+DBAAS_MEMORY_MB="49152"            # 48 GiB；若宿主机内存较少可改为 16384 或 32768
+DBAAS_DATA_GB="100"                # XFS 硬配额数据盘大小（GB）
+DBAAS_BACKUP_GB="200"              # 逻辑备份盘大小（GB）
+
+# --- 6. 员工虚拟机与 DB 默认配额 ---
+VM_MAX_CORES="8"
+VM_MAX_MEMORY_MB="16384"
+VM_MIN_DISK_GB="32"
+VM_MAX_DISK_GB="200"
+DBAAS_DEFAULT_TOTAL_QUOTA_MB="5120"   # 每人累计 5G
+DBAAS_DEFAULT_REDIS_QUOTA_MB="2048"   # 每人 Redis 上限 2G
+DBAAS_DEFAULT_MAX_INSTANCES="6"       # 每人最多 6 个 DB/缓存实例
+
+# --- 7. 镜像下载地址（国内优先，可按内网镜像站覆盖） ---
+UBUNTU_IMG_URL="https://mirror.nju.edu.cn/ubuntu-cloud-images/noble/current/noble-server-cloudimg-amd64.img"
+UBUNTU_IMG_FALLBACK_URL="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+OPENWRT_VERSION="24.10.0"
+OPENWRT_IMG_URL="https://mirrors.ustc.edu.cn/openwrt/releases/${OPENWRT_VERSION}/targets/x86/64/openwrt-${OPENWRT_VERSION}-x86-64-generic-ext4-combined.img.gz"
+OPENWRT_IMG_FALLBACK_URL="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/x86/64/openwrt-${OPENWRT_VERSION}-x86-64-generic-ext4-combined.img.gz"
+TIMEZONE="Asia/Shanghai"

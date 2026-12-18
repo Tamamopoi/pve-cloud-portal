@@ -1,0 +1,42 @@
+# Environment & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+deploy/quickstart.conf
+deploy/dbaas/remote.env
+*.pem
+*.key
+*_id_ed25519
+*_id_rsa
+
+# SQLite databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Frontend build artifacts
+frontend/node_modules/
+frontend/dist/
+npm-debug.log*
+
+# Release archives & temporary files
+pve-portal-release-*.tar.gz
+*.tar.gz
+*.zip
+*.log
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
