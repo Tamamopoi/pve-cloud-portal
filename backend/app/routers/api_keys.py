@@ -11,7 +11,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.audit import record_audit
-from app.config import get_settings
 from app.database import get_db
 from app.models import User, UserApiKey
 from app.routers.helpers import client_ip_from_request
@@ -22,9 +21,9 @@ from app.schemas import (
     UserApiKeyToggleRequest,
 )
 from app.security import generate_user_api_key, get_current_user, is_personal_api_key_auth
+from app.services.openwrt_client import get_effective_portal_url
 
 router = APIRouter(prefix="/api/v1/api-keys", tags=["Employee Personal API Keys"])
-settings = get_settings()
 
 MAX_KEYS_PER_USER = 10
 _api_key_lock = threading.Lock()
@@ -145,7 +144,7 @@ def create_my_api_key(
     return UserApiKeyCreatedOut(
         key=UserApiKeyOut.model_validate(record),
         api_key=raw_key,
-        portal_url=settings.portal_public_url.rstrip("/"),
+        portal_url=get_effective_portal_url(),
     )
 
 
@@ -218,13 +217,15 @@ def download_skill_bundle(_user: User = Depends(get_current_user)):
     if not skill_dir:
         raise HTTPException(status_code=404, detail="Skill 目录未部署在服务端")
 
-    portal_url = settings.portal_public_url.rstrip("/")
+    portal_url = get_effective_portal_url()
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(skill_dir.rglob("*")):
             if f.is_file() and "__pycache__" not in f.parts and not f.name.endswith(".pyc"):
                 rel = f.relative_to(skill_dir).as_posix()
                 arc = f"pve-cloud/{rel}"
+                zi = zipfile.ZipInfo.from_file(f, arcname=arc, strict_timestamps=False)
+                zi.compress_type = zipfile.ZIP_DEFLATED
                 if portal_url and rel in {"SKILL.md", "scripts/pve_cli.py"}:
                     text = f.read_text(encoding="utf-8").replace("\r\n", "\n")
                     if rel == "scripts/pve_cli.py":
@@ -234,11 +235,9 @@ def download_skill_bundle(_user: User = Depends(get_current_user)):
                             1,
                         )
                     text = text.replace("http://<PORTAL_HOST>", portal_url)
-                    zi = zipfile.ZipInfo.from_file(f, arcname=arc)
-                    zi.compress_type = zipfile.ZIP_DEFLATED
                     zf.writestr(zi, text.encode("utf-8"))
                 else:
-                    zf.write(f, arcname=arc)
+                    zf.writestr(zi, f.read_bytes())
     buf.seek(0)
     return StreamingResponse(
         buf,

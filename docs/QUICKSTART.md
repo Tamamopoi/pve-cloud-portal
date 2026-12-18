@@ -246,7 +246,8 @@ AI 会自动完成：**只读预检（`preflight.sh`）→ 呈报方案等你确
    # 3) 生成 VM 203 -> VM 205 专用 SSH 密钥（用于管理 DBaaS 宿主机）
    ssh-keygen -t ed25519 -N "" -f /etc/pve-portal/dbaas_id_ed25519
 
-   # 4) 复制并填写环境配置（必填：随机 JWT_SECRET、PVE 地址与 Token、OpenWrt 密码、管理员初始密码、OA 密钥、PROTECTED_VMIDS）
+   # 4) 复制并填写环境配置（必填：随机 JWT_SECRET、SECRET_ENCRYPTION_KEY、PVE 地址与 Token、OpenWrt 密码、管理员初始密码、OA 密钥、PROTECTED_VMIDS；
+   #    OPENWRT_WAN_IP=auto 与 PORTAL_PUBLIC_URL 留空即可自动从 OpenWrt 探测并派生，无需重复手填 IP）
    cp /opt/pve-portal/deploy/.env.example /etc/pve-portal/.env
    # 可用下面命令生成 32 字节随机十六进制密钥：
    python3 -c 'import secrets; print("JWT_SECRET=" + secrets.token_hex(32)); print("SECRET_ENCRYPTION_KEY=" + secrets.token_hex(32)); print("INITIAL_OA_TOKEN=oa_" + secrets.token_hex(24)); print("INITIAL_OA_HMAC_SECRET=" + secrets.token_hex(32))'

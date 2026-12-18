@@ -61,7 +61,7 @@ from app.services.dbaas_manager import (
     serialize_db_instance,
     set_db_external_access,
 )
-from app.services.openwrt_client import OpenWrtError, openwrt_client
+from app.services.openwrt_client import OpenWrtError, get_effective_portal_url, openwrt_client
 from app.services.pve_client import PveError, pve_client
 from app.services.vm_manager import (
     _alloc_lock,
@@ -234,7 +234,7 @@ def _do_auto_register(
             ip_address=ip,
         )
 
-    portal_url = settings.portal_public_url.rstrip("/")
+    portal_url = get_effective_portal_url()
     if created:
         msg = f"工号 {emp} 自动注册成功，请使用工号与随机初始密码登录，或直接从服务号免密进入"
     elif password_reset:
@@ -282,7 +282,7 @@ def _do_reset_portal_password(
     return OaEmployeeResetPortalPasswordOut(
         user=serialize_user(user),
         new_password=new_pwd,
-        portal_url=settings.portal_public_url.rstrip("/"),
+        portal_url=get_effective_portal_url(),
         message="平台登录密码已重置，请使用新密码登录",
     )
 
@@ -311,7 +311,7 @@ def _do_sso_login(
         actor=f"oa:{oa.name}",
         ttl=payload.ttl_seconds,
     )
-    portal_url = settings.portal_public_url.rstrip("/")
+    portal_url = get_effective_portal_url()
     record_audit(
         db,
         actor_type="oa_api",
@@ -1207,7 +1207,7 @@ def _do_create_api_key(
     return UserApiKeyCreatedOut(
         key=UserApiKeyOut.model_validate(record),
         api_key=raw_key,
-        portal_url=settings.portal_public_url.rstrip("/"),
+        portal_url=get_effective_portal_url(),
         auto_registered=created,
         initial_portal_password=init_portal_pwd,
     )

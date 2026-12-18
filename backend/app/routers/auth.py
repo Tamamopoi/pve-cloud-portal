@@ -29,6 +29,7 @@ from app.security import (
     sso_ticket_store,
     verify_password,
 )
+from app.services.openwrt_client import get_effective_portal_url, get_effective_wan_ip
 
 router = APIRouter(prefix="/api/v1", tags=["Auth & Platform"])
 settings = get_settings()
@@ -56,7 +57,7 @@ def get_platform_limits(user: User = Depends(get_current_user)):
         default_max_vms_per_user=user.max_vms or settings.vm_default_max_per_user,
         storage=settings.vm_storage,
         bridge=settings.vm_bridge,
-        wan_ip=settings.openwrt_wan_ip,
+        wan_ip=get_effective_wan_ip(),
         nat_port_min=settings.nat_port_min,
         nat_port_max=settings.nat_port_max,
     )
@@ -226,7 +227,7 @@ def issue_self_sso_link(
         actor=f"self:{user.username}",
         ttl=ttl,
     )
-    portal_url = settings.portal_public_url.rstrip("/")
+    portal_url = get_effective_portal_url()
     record_audit(
         db,
         actor_type="admin" if user.role == "admin" else "user",

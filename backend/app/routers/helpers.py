@@ -1,10 +1,8 @@
-from app.config import get_settings
 from app.models import NatMapping, User, VM
 from app.schemas import NatMappingOut, UserOut, VmOut, VmRuntimeStats
 from app.security import extract_client_ip
+from app.services.openwrt_client import get_effective_wan_ip
 from app.services.pve_client import pve_client
-
-settings = get_settings()
 
 
 def _pick_root_fs_usage(fsinfo: list[dict]) -> tuple[int | None, int | None]:
@@ -76,8 +74,9 @@ def serialize_user(user: User, vm_count: int | None = None, db_count: int | None
     )
 
 
-def serialize_nat(mapping: NatMapping, lan_ip: str | None = None) -> NatMappingOut:
+def serialize_nat(mapping: NatMapping, lan_ip: str | None = None, wan_ip: str | None = None) -> NatMappingOut:
     resolved_lan_ip = lan_ip or (mapping.vm.lan_ip if mapping.vm else "")
+    resolved_wan_ip = wan_ip if wan_ip is not None else get_effective_wan_ip()
     return NatMappingOut(
         id=mapping.id,
         vm_id=mapping.vm_id,
@@ -86,7 +85,7 @@ def serialize_nat(mapping: NatMapping, lan_ip: str | None = None) -> NatMappingO
         protocol=mapping.protocol,
         wan_port=mapping.wan_port,
         lan_port=mapping.lan_port,
-        wan_ip=settings.openwrt_wan_ip,
+        wan_ip=resolved_wan_ip,
         lan_ip=resolved_lan_ip,
         is_ssh=mapping.is_ssh,
         uci_section=mapping.uci_section,
@@ -100,12 +99,16 @@ def serialize_vm(
     owner_username: str | None = None,
     include_password_meta: bool = False,
 ) -> VmOut:
-    nats = [serialize_nat(m, lan_ip=vm.lan_ip) for m in sorted(vm.nat_mappings, key=lambda x: (not x.is_ssh, x.id))]
+    wan_ip = get_effective_wan_ip()
+    nats = [
+        serialize_nat(m, lan_ip=vm.lan_ip, wan_ip=wan_ip)
+        for m in sorted(vm.nat_mappings, key=lambda x: (not x.is_ssh, x.id))
+    ]
     ssh_port = vm.ssh_wan_port
     if ssh_port is None:
         ssh_rule = next((m for m in nats if m.is_ssh or m.lan_port == 22), None)
         ssh_port = ssh_rule.wan_port if ssh_rule else None
-    ssh_cmd = f"ssh -p {ssh_port} root@{settings.openwrt_wan_ip}" if ssh_port else None
+    ssh_cmd = f"ssh -p {ssh_port} root@{wan_ip}" if ssh_port and wan_ip else None
 
     effective_status = vm.status
     if runtime and vm.status not in {"creating", "reinstalling", "deleting"}:
@@ -126,7 +129,7 @@ def serialize_vm(
         bridge=vm.bridge,
         lan_ip=vm.lan_ip,
         mac_address=vm.mac_address,
-        wan_ip=settings.openwrt_wan_ip,
+        wan_ip=wan_ip,
         ssh_wan_port=ssh_port,
         ssh_command=ssh_cmd,
         has_root_password=bool(vm.root_password_enc) if include_password_meta else False,

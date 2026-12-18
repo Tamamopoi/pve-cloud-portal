@@ -137,7 +137,7 @@ description: 用于 AI Agent Harness 客户端（Antigravity / Claude Code / Cur
 5. **直接从本机将项目代码打包上传至 `VM 203`**（`scp -P 2222 ... root@<OPENWRT_WAN_IP>:/tmp/portal_bundle.tar.gz`，**不经由 PVE 宿主机 `/opt/`**），在 **`VM 203` 内部**完成：
    - 安装 `python3-venv python3-pip nginx sqlite3 curl`
    - 解压至 `/opt/pve-portal`，创建 `/opt/pve-portal/venv` 并 `pip install -r /opt/pve-portal/backend/requirements.txt`（若未预编译前端则在 `VM 203` 内安装 Node.js 编译 `frontend/dist`）
-   - 写入 `/etc/pve-portal/.env`（注意 `PROTECTED_VMIDS` 必须包含 `203,204,205,9000` 以及 Phase 1 探测到的全部存量 VMID！）
+   - 写入 `/etc/pve-portal/.env`（注意 `PROTECTED_VMIDS` 必须包含 `203,204,205,9000` 以及 Phase 1 探测到的全部存量 VMID；`OPENWRT_WAN_IP=auto` 且 `PORTAL_PUBLIC_URL` 留空即可自动经 OpenWrt LAN 探测实时 WAN IP 并派生门户地址，无需重复写死 IP）
    - 安装 `/opt/pve-portal/deploy/nginx.conf` 与 `/opt/pve-portal/deploy/pve-portal.service`
    - 创建非 root 系统用户 `pve-portal`，按最小权限设置目录属主与权限（`/opt/pve-portal` 属 `root:root`；`/var/lib/pve-portal` 属 `pve-portal:pve-portal` `750`；`/etc/pve-portal/.env` 属 `root:pve-portal` `640`；`/etc/pve-portal/dbaas_id_ed25519` 属 `pve-portal:pve-portal` `600`）
    - `nginx -t && systemctl daemon-reload && systemctl enable --now pve-portal nginx`

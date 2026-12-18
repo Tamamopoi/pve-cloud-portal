@@ -1,11 +1,17 @@
+import ipaddress
+import json
+import logging
 import re
 import shlex
 import threading
+import time
 from typing import Any
 
 import paramiko
 
 from app.config import get_settings
+
+logger = logging.getLogger("pve_portal.openwrt")
 
 
 class OpenWrtError(RuntimeError):
@@ -21,6 +27,11 @@ class OpenWrtClient:
     def __init__(self):
         self.settings = get_settings()
         self._lock = threading.Lock()
+        self._wan_ip_lock = threading.Lock()
+        self._cached_wan_ip: str = ""
+        self._cached_wan_ip_at: float = 0.0
+        self._last_probe_fail_at: float = 0.0
+        self._wan_refreshing: bool = False
 
     def _run_ssh(self, cmd: str, timeout: float = 15.0) -> str:
         client = paramiko.SSHClient()
@@ -148,4 +159,143 @@ class OpenWrtClient:
             self._run_ssh("; ".join(cmds))
 
 
+    @staticmethod
+    def _parse_valid_ipv4(raw: str) -> str | None:
+        token = raw.strip().strip("'\"").split()[0] if raw and raw.strip() else ""
+        if not token:
+            return None
+        if "/" in token:
+            token = token.split("/", 1)[0]
+        try:
+            addr = ipaddress.IPv4Address(token)
+        except ValueError:
+            return None
+        if addr.is_loopback or addr.is_unspecified:
+            return None
+        return str(addr)
+
+    def detect_wan_ip(self, timeout: float = 5.0) -> str | None:
+        """Query live WAN IPv4 from OpenWrt over LAN SSH (works for both static and DHCP WAN)."""
+        if not self.settings.openwrt_password:
+            return None
+        cmd = (
+            "ubus call network.interface.wan status 2>/dev/null || true; "
+            "printf '\\n===UCI===\\n'; "
+            "uci -q get network.wan.ipaddr 2>/dev/null || true"
+        )
+        out = self._run_ssh(cmd, timeout=timeout)
+        ubus_part, _, uci_part = out.partition("===UCI===")
+        ubus_text = ubus_part.strip()
+        if ubus_text:
+            try:
+                data = json.loads(ubus_text)
+                for item in data.get("ipv4-address") or []:
+                    addr = self._parse_valid_ipv4(str(item.get("address", "")))
+                    if addr:
+                        return addr
+            except Exception:
+                pass
+        for line in uci_part.splitlines():
+            addr = self._parse_valid_ipv4(line)
+            if addr:
+                return addr
+        return None
+
+    def _refresh_wan_ip_sync(self, timeout: float = 5.0) -> str:
+        detected: str | None = None
+        err: Exception | None = None
+        try:
+            detected = self.detect_wan_ip(timeout=timeout)
+        except Exception as exc:
+            err = exc
+
+        now = time.monotonic()
+        with self._wan_ip_lock:
+            try:
+                if detected:
+                    if detected != self._cached_wan_ip:
+                        logger.info(
+                            "Auto-detected OpenWrt WAN IP: %s (previous: %s)",
+                            detected,
+                            self._cached_wan_ip or "none",
+                        )
+                    self._cached_wan_ip = detected
+                    self._cached_wan_ip_at = now
+                    self._last_probe_fail_at = 0.0
+                else:
+                    self._last_probe_fail_at = now
+                    if err:
+                        logger.warning("Failed to auto-detect OpenWrt WAN IP: %s", err)
+                    elif self.settings.openwrt_password:
+                        logger.warning("OpenWrt WAN interface returned no valid IPv4 address")
+                return self._cached_wan_ip
+            finally:
+                self._wan_refreshing = False
+
+    def get_effective_wan_ip(self, force_refresh: bool = False) -> str:
+        """Return configured OPENWRT_WAN_IP or auto-detect live WAN IP from OpenWrt with TTL caching."""
+        configured = self.settings.openwrt_wan_ip.strip()
+        if configured and configured.lower() != "auto":
+            return configured
+
+        ttl = max(5, int(self.settings.openwrt_wan_ip_cache_ttl or 60))
+        now = time.monotonic()
+        run_sync = False
+        spawn_bg = False
+
+        with self._wan_ip_lock:
+            if force_refresh:
+                if not self._wan_refreshing:
+                    self._wan_refreshing = True
+                    run_sync = True
+                else:
+                    return self._cached_wan_ip
+            elif self._cached_wan_ip:
+                if (now - self._cached_wan_ip_at) < ttl:
+                    return self._cached_wan_ip
+                if not self._wan_refreshing and (now - self._last_probe_fail_at) >= 10.0:
+                    self._wan_refreshing = True
+                    spawn_bg = True
+                cached_snapshot = self._cached_wan_ip
+            else:
+                if self._wan_refreshing or (now - self._last_probe_fail_at) < 10.0:
+                    return ""
+                self._wan_refreshing = True
+                run_sync = True
+
+        if spawn_bg:
+            threading.Thread(target=self._refresh_wan_ip_sync, daemon=True, name="openwrt-wan-refresh").start()
+            return cached_snapshot
+        if run_sync:
+            return self._refresh_wan_ip_sync(timeout=4.0)
+        return self._cached_wan_ip
+
+    def get_effective_portal_url(self) -> str:
+        """Return configured PORTAL_PUBLIC_URL or auto-derive http://<effective_wan_ip>."""
+        configured = self.settings.portal_public_url.strip()
+        if configured and configured.lower() != "auto":
+            return configured.rstrip("/")
+        wan_ip = self.get_effective_wan_ip()
+        return f"http://{wan_ip}" if wan_ip else ""
+
+    def get_effective_cors_origins(self) -> list[str]:
+        explicit = self.settings.explicit_cors_origins()
+        if explicit:
+            return explicit
+        portal_url = self.get_effective_portal_url()
+        return [portal_url] if portal_url else []
+
+
 openwrt_client = OpenWrtClient()
+
+
+def get_effective_wan_ip(force_refresh: bool = False) -> str:
+    return openwrt_client.get_effective_wan_ip(force_refresh=force_refresh)
+
+
+def get_effective_portal_url() -> str:
+    return openwrt_client.get_effective_portal_url()
+
+
+def get_effective_cors_origins() -> list[str]:
+    return openwrt_client.get_effective_cors_origins()

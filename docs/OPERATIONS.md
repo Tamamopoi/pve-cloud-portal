@@ -42,6 +42,10 @@
 
 ## 3. OpenWrt 外部访问隔离机制说明
 
+- **OpenWrt WAN IP 自动探测与入口地址自适应**：
+  - 当 `/etc/pve-portal/.env` 中 `OPENWRT_WAN_IP` 设为 `auto`（或留空）时，Portal 后端会经由 `vmbr1`（`192.168.100.1`）自动查询 OpenWrt `wan` 接口的实时 IPv4（兼容静态 IP 与 DHCP，默认缓存 60 秒并在后台无感刷新）；
+  - `PORTAL_PUBLIC_URL` 留空时自动派生为 `http://<当前生效的 WAN IP>`，CORS 白名单同步动态跟随，因此后续迁移或变更 OpenWrt WAN IP 时无需修改 Portal `.env` 或重启服务；
+  - 若需使用公司域名、HTTPS 反向代理或自定义外网 VIP，可在 `/etc/pve-portal/.env` 中显式填写 `OPENWRT_WAN_IP` / `PORTAL_PUBLIC_URL` / `CORS_ALLOWED_ORIGINS` 覆盖默认行为。
 - **管理口隔离**：OpenWrt WAN 侧 `input=DROP`，所有 `src=wan` 管理放行规则禁用，`uhttpd`/`dropbear`/`dnsmasq` 仅绑定 LAN（`192.168.100.1`）。
 - **数据库默认「仅内网可连」实现原理**：
   - 每条数据库 OpenWrt 规则（`firewall.pve_db_<id>`）均启用 `reflection='1'`，使 `vmbr1` 内的员工虚拟机可以通过统一地址 `<OpenWrt_WAN_IP>:<端口>` 经 `dstnat_lan` + `srcnat_lan` 回环直达 `192.168.100.3:<端口>`；
@@ -50,9 +54,12 @@
 
 ---
 
-## 4. 强密码安全策略
+## 4. 强密码安全策略与受管密码加密
 
 - **平台规则**：长度 `≥ 8` 位，包含大写字母、小写字母、数字、特殊符号中的至少 `3` 种，不含空格/中文。
+- **受管密码落盘与传输加密**：
+  - 平台创建/重装/重置的 VM root 密码与 DB 实例密码均通过 `SECRET_ENCRYPTION_KEY` 派生密钥经 AES-256-GCM 加密写入 SQLite；管理员在后台按需查看时再通过一次性 X25519 + ChaCha20-Poly1305 端到端加密传输并记录审计日志。
+  - **备份提示**：备份 `/var/lib/pve-portal/portal.db` 时务必同步妥善备份 `/etc/pve-portal/.env` 中的 `SECRET_ENCRYPTION_KEY`；若更换该密钥，此前加密保存的存量密码将无法解密（需重新重置密码覆盖）。
 - **Ubuntu 系统层加固**：
   - 模板与所有新创建/重装的 Ubuntu 虚拟机均自动配置 `libpam-pwquality`（`/etc/security/pwquality.conf`：`minlen=8`、`minclass=3`、`enforce_for_root`、`retry=3`），通过 `passwd` 修改弱密码会被 PAM 直接拒绝。
   - 若需为部署前已存在的老 Ubuntu 虚拟机补装该策略，可在对应虚拟机执行：

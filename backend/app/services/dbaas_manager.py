@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.models import DbInstance, NatMapping, User
 from app.schemas import DbInstanceOut, DbQuotaSummaryOut
 from app.security import encrypt_managed_secret, generate_readable_password, validate_strong_password
-from app.services.openwrt_client import OpenWrtError, openwrt_client
+from app.services.openwrt_client import OpenWrtError, get_effective_wan_ip, openwrt_client
 from app.services.vm_manager import _alloc_lock as _port_alloc_lock
 
 logger = logging.getLogger("pve_portal.dbaas")
@@ -145,7 +145,7 @@ def serialize_db_instance(
     owner_employee_id: str | None = None,
     include_password_meta: bool = False,
 ) -> DbInstanceOut:
-    wan_ip = settings.openwrt_wan_ip
+    wan_ip = get_effective_wan_ip()
     status = inst.status
     used_bytes = 0
     disk_used_bytes = 0
@@ -201,7 +201,7 @@ def serialize_db_instance(
 
 
 def build_connect_command_with_password(inst: DbInstance, password: str) -> str:
-    wan_ip = settings.openwrt_wan_ip
+    wan_ip = get_effective_wan_ip()
     if inst.engine == "mysql":
         return f"mysql -h {wan_ip} -P {inst.wan_port} -u {inst.username} -p'{password}'"
     return f"redis-cli -h {wan_ip} -p {inst.wan_port} -a '{password}'"

@@ -18,7 +18,7 @@
 ### 2. OpenWrt 统一 NAT 与网络安全隔离
 - **双网段彻底隔离**：所有平台组件、员工虚拟机与数据库均运行在内部隔离网桥 `vmbr1`（`192.168.100.0/24`），仅由 OpenWrt 对外占用 1 个公司内网 IP。
 - **OpenWrt WAN 管理口锁死**：自动关闭 OpenWrt WAN 侧全部入站管理端口（SSH/HTTP/DNS 仅监听 LAN）。
-- **自动化 NAT 管理**：新建 VM 自动映射 SSH；员工可自助增删改 TCP/UDP 端口映射；数据库端口段与 VM 端口段自动避让无冲突。
+- **自动化 NAT 与入口 IP 自适应**：新建 VM 自动映射 SSH；员工可自助增删改 TCP/UDP 端口映射；数据库端口段与 VM 端口段自动避让无冲突；Portal 默认经 `vmbr1` 自动探测 OpenWrt 实时 WAN IP 并派生 `PORTAL_PUBLIC_URL` 与动态 CORS 白名单（免重复配置，换网段/换 IP 自动生效）。
 
 ### 3. 部门 MySQL 8.0 / Redis 7 自助服务（DBaaS）
 - **独立容器硬隔离**：每实例独立 Docker 容器 + **XFS Project Quota (`prjquota`) 内核级磁盘硬配额** + Redis `--maxmemory` 硬限，杜绝单人误写打爆影响全员。
@@ -28,8 +28,9 @@
 
 ### 4. 企业级强密码合规 & OA 签名集成 API
 - **全链路强密码校验**：至少 8 位且包含大写字母、小写字母、数字、特殊符号中的至少 3 种；Web、API、随机密码生成器与 **Ubuntu 系统层 `libpam-pwquality` (`enforce_for_root`)** 同步强制执行。
+- **受管密码双层加密查看**：经平台创建/重装/重置的 VM root 密码与 DB 实例密码在 SQLite 内通过 **AES-256-GCM + 行级 AAD** 静态加密存储；管理员后台查看/复制时按次生成 **X25519 + HKDF-SHA256 + ChaCha20-Poly1305** 临时端到端密文传输（纯 TS 实现，兼容纯内网 HTTP、禁止缓存并写审计日志）。
 - **个人 API Key & AI Skill 自助接入**：每位员工可自助生成个人 API Key（`pve_ak_...`，仅限操作本人名下资源，严格禁止越权与访问后台），配套标准 AI Skill（[skills/pve-cloud/](skills/pve-cloud/)，内置零依赖 CLI），可直接接入 Antigravity / Claude Code / Cursor 等 AI 助手完成全部自助运维。
-- **非公开注册 + OA 服务号 API**：全面支持 **Bearer Token + HMAC-SHA256 + Timestamp + Nonce** 签名接口（`/api/oa/v1/bot/*` 与 `/api/oa/v1/employees/{employee_id}/*`），支持工号自动注册、一次性免密 SSO 登录、虚拟机/NAT/MySQL/Redis/个人 API Key 全功能对接与严格跨员工 `403` 隔离。
+- **非公开注册 + OA 签名 API**：全面支持 **Bearer Token + HMAC-SHA256 + Timestamp + Nonce** 路径签名接口（`/api/oa/v1/employees/{employee_id}/*` 及 `full_admin` 全局管理接口），支持工号自动注册、一次性免密 SSO 登录、虚拟机/NAT/MySQL/Redis/个人 API Key 全功能对接与严格跨员工 `403` 隔离。
 
 ---
 
@@ -91,19 +92,19 @@ pve/
 │       ├── database.py                # SQLite WAL 连接与会话
 │       ├── models.py                  # User / VM / NatMapping / DbInstance / Job / AuditLog
 │       ├── schemas.py                 # Pydantic 校验与强密码策略
-│       ├── security.py                # JWT / OA HMAC-SHA256 / 强密码校验与生成 / SSO 票据
+│       ├── security.py                # JWT / OA HMAC-SHA256 / AES-256-GCM & X25519 密码加密 / 强密码 / SSO 票据
 │       ├── services/
 │       │   ├── pve_client.py          # Proxmox VE REST + QGA + 控制台 WebSocket 客户端
-│       │   ├── openwrt_client.py      # OpenWrt LAN SSH UCI NAT 管理器（含外部访问隔离）
+│       │   ├── openwrt_client.py      # OpenWrt LAN SSH UCI NAT 管理器与 WAN IP 自动探测
 │       │   ├── vm_manager.py          # VM 编排、端口避让、Ubuntu PAM 强密码加固
 │       │   └── dbaas_manager.py       # Docker + XFS 配额 DBaaS 编排与备份查询
-│       └── routers/                   # auth / vms / nat / db / console / oa / oa_bot / admin
+│       └── routers/                   # auth / api_keys / vms / nat / db / console / oa / oa_bot / admin
 ├── frontend/                          # React 18 + TypeScript + Vite + Tailwind 前端
 │   └── src/
 │       ├── api/client.ts              # REST API 封装
-│       ├── pages/                     # LoginPage / DashboardPage / DatabasePage / AdminPage
-│       ├── components/                # CreateVm / Console(noVNC+xterm) / Nat / Reinstall / ResetPwd
-│       └── utils/password.ts          # 前端强密码校验、随机强密生成与容量格式化
+│       ├── pages/                     # LoginPage / DashboardPage / DatabasePage / ApiKeysPage / AdminPage
+│       ├── components/                # CreateVm / Console(noVNC+xterm) / Nat / Reinstall / ResetPwd / SecretPasswordCell
+│       └── utils/                     # password.ts / clipboard.ts / secretCrypto.ts（纯 TS X25519+ChaCha20-Poly1305）
 ├── deploy/
 │   ├── .env.example                   # Portal 服务环境变量模板
 │   ├── quickstart.conf.example        # 一键部署参数模板

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 import secrets
@@ -15,6 +16,7 @@ from app.database import Base, db_session, engine, get_db
 from app.models import OaApiClient, OsTemplate, User
 from app.routers import admin, api_keys, auth, console, db as db_router, nat, oa, oa_bot, vms
 from app.security import bearer_scheme, get_docs_user, hash_password, resolve_docs_user, sha256_hex
+from app.services.openwrt_client import get_effective_cors_origins, get_effective_portal_url, get_effective_wan_ip
 
 logging.basicConfig(
     level=logging.INFO,
@@ -118,9 +120,25 @@ def _bootstrap_db():
             logger.info("Seeded initial OA API client '%s' (scope=%s)", settings.initial_oa_client_name, init_scope)
 
 
+class DynamicCORSMiddleware(CORSMiddleware):
+    """Evaluate allowed origins dynamically so auto-detected OpenWrt WAN IP changes apply without restart."""
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        if self.allow_all_origins:
+            return True
+        return origin.rstrip("/") in get_effective_cors_origins()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _bootstrap_db()
+    wan_ip = await asyncio.to_thread(get_effective_wan_ip, True)
+    portal_url = get_effective_portal_url()
+    logger.info(
+        "Resolved OpenWrt WAN IP: %s | Portal public URL: %s",
+        wan_ip or "(unresolved)",
+        portal_url or "(unresolved)",
+    )
     yield
 
 
@@ -140,8 +158,8 @@ app = FastAPI(
 )
 
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins_list(),
+    DynamicCORSMiddleware,
+    allow_origins=settings.explicit_cors_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Timestamp", "X-Nonce", "X-Signature"],

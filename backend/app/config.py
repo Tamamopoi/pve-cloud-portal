@@ -27,8 +27,11 @@ class Settings(BaseSettings):
     openwrt_port: int = 22
     openwrt_user: str = "root"
     openwrt_password: str = ""
-    openwrt_wan_ip: str = "10.0.0.20"
-    portal_public_url: str = "http://10.0.0.20"
+    # Leave empty or set to "auto" to auto-detect live WAN IP from OpenWrt over LAN
+    openwrt_wan_ip: str = ""
+    openwrt_wan_ip_cache_ttl: int = 60
+    # Leave empty or set to "auto" to auto-derive http://<OPENWRT_WAN_IP>
+    portal_public_url: str = ""
 
     # Resource policies (locked to user requirements)
     vm_storage: str = "local-lvm2"
@@ -81,10 +84,22 @@ class Settings(BaseSettings):
     def protected_vmid_set(self) -> set[int]:
         return {int(x.strip()) for x in self.protected_vmids.split(",") if x.strip().isdigit()}
 
-    def cors_origins_list(self) -> list[str]:
+    def explicit_cors_origins(self) -> list[str]:
         if self.cors_allowed_origins.strip():
             return [o.strip().rstrip("/") for o in self.cors_allowed_origins.split(",") if o.strip()]
-        return [self.portal_public_url.rstrip("/")]
+        return []
+
+    def cors_origins_list(self) -> list[str]:
+        explicit = self.explicit_cors_origins()
+        if explicit:
+            return explicit
+        raw_url = self.portal_public_url.strip()
+        if raw_url and raw_url.lower() != "auto":
+            return [raw_url.rstrip("/")]
+        raw_ip = self.openwrt_wan_ip.strip()
+        if raw_ip and raw_ip.lower() != "auto":
+            return [f"http://{raw_ip}"]
+        return []
 
 
 @lru_cache
