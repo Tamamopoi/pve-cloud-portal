@@ -58,7 +58,7 @@
 
 - **平台规则**：长度 `≥ 8` 位，包含大写字母、小写字母、数字、特殊符号中的至少 `3` 种，不含空格/中文。
 - **受管密码落盘与传输加密**：
-  - 平台创建/重装/重置的 VM root 密码与 DB 实例密码均通过 `SECRET_ENCRYPTION_KEY` 派生密钥经 AES-256-GCM 加密写入 SQLite；管理员在后台按需查看时再通过一次性 X25519 + ChaCha20-Poly1305 端到端加密传输并记录审计日志。
+  - 平台创建/重装/重置的 VM root 密码与 DB 实例密码均通过 `SECRET_ENCRYPTION_KEY` 派生密钥经 AES-256-GCM 加密写入 SQLite；员工本人与管理员在 Web 端按需查看时再通过一次性 X25519 + ChaCha20-Poly1305 端到端加密传输（禁止个人 API Key 读取）并记录审计日志。
   - **备份提示**：备份 `/var/lib/pve-portal/portal.db` 时务必同步妥善备份 `/etc/pve-portal/.env` 中的 `SECRET_ENCRYPTION_KEY`；若更换该密钥，此前加密保存的存量密码将无法解密（需重新重置密码覆盖）。
 - **Ubuntu 系统层加固**：
   - 模板与所有新创建/重装的 Ubuntu 虚拟机均自动配置 `libpam-pwquality`（`/etc/security/pwquality.conf`：`minlen=8`、`minclass=3`、`enforce_for_root`、`retry=3`），通过 `passwd` 修改弱密码会被 PAM 直接拒绝。

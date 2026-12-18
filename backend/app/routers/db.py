@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session, joinedload
 
+from app.audit import record_audit
 from app.database import get_db
 from app.models import DbInstance, User
 from app.routers.helpers import client_ip_from_request
@@ -13,8 +14,15 @@ from app.schemas import (
     DbInstancePowerRequest,
     DbInstanceResetPasswordRequest,
     DbSummaryResponse,
+    EncryptedSecretEnvelopeOut,
+    EncryptedSecretRequest,
 )
-from app.security import get_current_user, is_personal_api_key_auth
+from app.security import (
+    decrypt_managed_secret,
+    encrypt_secret_for_transit,
+    get_current_user,
+    is_personal_api_key_auth,
+)
 from app.services.dbaas_manager import (
     CAPACITY_GUIDE,
     build_connect_command_with_password,
@@ -56,9 +64,10 @@ async def get_my_db_summary(user: User = Depends(get_current_user), db: Session 
         .all()
     )
     live_map = await fetch_live_stats_map(instances)
+    include_pwd = not is_personal_api_key_auth(user)
     return DbSummaryResponse(
         quota=get_user_quota_summary(db, user),
-        instances=[serialize_db_instance(i, live=live_map.get(i.id)) for i in instances],
+        instances=[serialize_db_instance(i, live=live_map.get(i.id), include_password_meta=include_pwd) for i in instances],
         capacity_guide=CAPACITY_GUIDE,
     )
 
@@ -73,7 +82,8 @@ async def list_my_db_instances(user: User = Depends(get_current_user), db: Sessi
         .all()
     )
     live_map = await fetch_live_stats_map(instances)
-    return [serialize_db_instance(i, live=live_map.get(i.id)) for i in instances]
+    include_pwd = not is_personal_api_key_auth(user)
+    return [serialize_db_instance(i, live=live_map.get(i.id), include_password_meta=include_pwd) for i in instances]
 
 
 @router.post("/instances", response_model=DbInstanceCreatedOut, status_code=status.HTTP_201_CREATED)
@@ -104,7 +114,13 @@ async def create_my_db_instance(
 
     live_map = await fetch_live_stats_map([inst])
     return DbInstanceCreatedOut(
-        instance=serialize_db_instance(inst, live=live_map.get(inst.id), owner_username=user.username, owner_employee_id=user.employee_id),
+        instance=serialize_db_instance(
+            inst,
+            live=live_map.get(inst.id),
+            owner_username=user.username,
+            owner_employee_id=user.employee_id,
+            include_password_meta=not is_personal_api_key_auth(user),
+        ),
         password=password,
         connect_command_with_password=build_connect_command_with_password(inst, password),
     )
@@ -114,7 +130,53 @@ async def create_my_db_instance(
 async def get_my_db_instance(inst_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     inst = _get_owned_db(db, inst_id, user)
     live_map = await fetch_live_stats_map([inst])
-    return serialize_db_instance(inst, live=live_map.get(inst.id))
+    return serialize_db_instance(inst, live=live_map.get(inst.id), include_password_meta=not is_personal_api_key_auth(user))
+
+
+@router.post("/instances/{inst_id}/password", response_model=EncryptedSecretEnvelopeOut)
+def get_my_db_instance_password(
+    inst_id: int,
+    payload: EncryptedSecretRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if is_personal_api_key_auth(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="个人 API Key 不允许读取托管密码，请在 Web 控制台查看",
+        )
+    inst = _get_owned_db(db, inst_id, user)
+    if not inst.password_enc:
+        raise HTTPException(status_code=404, detail="该实例暂无通过平台记录的密码，可点击「重置密码」后查看")
+    try:
+        plaintext = decrypt_managed_secret(inst.password_enc, aad=f"db:{inst.id}")
+        if not plaintext:
+            raise HTTPException(status_code=404, detail="该实例暂无通过平台记录的密码，可点击「重置密码」后查看")
+        envelope = encrypt_secret_for_transit(
+            plaintext,
+            client_public_key_b64=payload.client_public_key,
+            aad=f"db:{inst.id}",
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    record_audit(
+        db,
+        actor_type="admin" if user.role == "admin" else "user",
+        actor_id=user.username,
+        action="db.read_password",
+        target_type="db_instance",
+        target_id=inst.id,
+        detail={"engine": inst.engine, "name": inst.name},
+        ip_address=client_ip_from_request(request),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return EncryptedSecretEnvelopeOut(**envelope)
 
 
 @router.post("/instances/{inst_id}/expand", response_model=DbInstanceOut)
@@ -142,7 +204,7 @@ async def expand_my_db_instance(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     live_map = await fetch_live_stats_map([inst])
-    return serialize_db_instance(inst, live=live_map.get(inst.id))
+    return serialize_db_instance(inst, live=live_map.get(inst.id), include_password_meta=not is_personal_api_key_auth(user))
 
 
 @router.post("/instances/{inst_id}/reset-password")
@@ -199,7 +261,7 @@ async def toggle_my_db_external_access(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     live_map = await fetch_live_stats_map([inst])
-    return serialize_db_instance(inst, live=live_map.get(inst.id))
+    return serialize_db_instance(inst, live=live_map.get(inst.id), include_password_meta=not is_personal_api_key_auth(user))
 
 
 @router.post("/instances/{inst_id}/power", response_model=DbInstanceOut)
@@ -223,7 +285,7 @@ async def power_my_db_instance(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     live_map = await fetch_live_stats_map([inst])
-    return serialize_db_instance(inst, live=live_map.get(inst.id))
+    return serialize_db_instance(inst, live=live_map.get(inst.id), include_password_meta=not is_personal_api_key_auth(user))
 
 
 @router.delete("/instances/{inst_id}")

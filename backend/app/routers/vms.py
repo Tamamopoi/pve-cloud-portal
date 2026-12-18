@@ -1,5 +1,5 @@
 import asyncio
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.audit import record_audit
@@ -7,6 +7,8 @@ from app.database import get_db
 from app.models import Job, OsTemplate, User, VM
 from app.routers.helpers import client_ip_from_request, fetch_vm_runtime, serialize_vm
 from app.schemas import (
+    EncryptedSecretEnvelopeOut,
+    EncryptedSecretRequest,
     JobOut,
     OsTemplateOut,
     VmActionAccepted,
@@ -17,7 +19,13 @@ from app.schemas import (
     VmResetPasswordRequest,
     VmRuntimeStats,
 )
-from app.security import generate_readable_password, get_current_user, is_personal_api_key_auth
+from app.security import (
+    decrypt_managed_secret,
+    encrypt_secret_for_transit,
+    generate_readable_password,
+    get_current_user,
+    is_personal_api_key_auth,
+)
 from app.services.pve_client import PveError, pve_client
 from app.services.vm_manager import (
     delete_vm_and_cleanup,
@@ -62,7 +70,8 @@ async def list_my_vms(user: User = Depends(get_current_user), db: Session = Depe
         .all()
     )
     runtimes = await asyncio.gather(*[_fetch_runtime(vm) for vm in vms])
-    return [serialize_vm(vm, runtime=rt) for vm, rt in zip(vms, runtimes)]
+    include_pwd = not is_personal_api_key_auth(user)
+    return [serialize_vm(vm, runtime=rt, include_password_meta=include_pwd) for vm, rt in zip(vms, runtimes)]
 
 
 @router.post("/vms", response_model=VmActionAccepted, status_code=status.HTTP_202_ACCEPTED)
@@ -96,14 +105,18 @@ async def create_vm(
         raise HTTPException(status_code=500, detail=str(exc))
 
     vm_full = _get_owned_vm(db, vm.id, user)
-    return VmActionAccepted(vm=serialize_vm(vm_full), job=JobOut.model_validate(job), root_password=root_pwd)
+    return VmActionAccepted(
+        vm=serialize_vm(vm_full, include_password_meta=not is_personal_api_key_auth(user)),
+        job=JobOut.model_validate(job),
+        root_password=root_pwd,
+    )
 
 
 @router.get("/vms/{vm_id}", response_model=VmOut)
 async def get_vm_detail(vm_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     vm = _get_owned_vm(db, vm_id, user)
     rt = await _fetch_runtime(vm)
-    return serialize_vm(vm, runtime=rt)
+    return serialize_vm(vm, runtime=rt, include_password_meta=not is_personal_api_key_auth(user))
 
 
 @router.post("/vms/{vm_id}/power")
@@ -138,7 +151,11 @@ async def vm_power(
         detail={"vmid": vm.vmid},
         ip_address=client_ip_from_request(request),
     )
-    return {"status": "ok", "action": payload.action, "vm": serialize_vm(vm, runtime=rt)}
+    return {
+        "status": "ok",
+        "action": payload.action,
+        "vm": serialize_vm(vm, runtime=rt, include_password_meta=not is_personal_api_key_auth(user)),
+    }
 
 
 @router.post("/vms/{vm_id}/reinstall", response_model=VmActionAccepted, status_code=status.HTTP_202_ACCEPTED)
@@ -172,7 +189,57 @@ async def reinstall_vm(
         raise HTTPException(status_code=400, detail=str(exc))
 
     vm_full = _get_owned_vm(db, vm.id, user)
-    return VmActionAccepted(vm=serialize_vm(vm_full), job=JobOut.model_validate(job), root_password=root_pwd)
+    return VmActionAccepted(
+        vm=serialize_vm(vm_full, include_password_meta=not is_personal_api_key_auth(user)),
+        job=JobOut.model_validate(job),
+        root_password=root_pwd,
+    )
+
+
+@router.post("/vms/{vm_id}/root-password", response_model=EncryptedSecretEnvelopeOut)
+def get_my_vm_root_password(
+    vm_id: int,
+    payload: EncryptedSecretRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if is_personal_api_key_auth(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="个人 API Key 不允许读取托管密码，请在 Web 控制台查看",
+        )
+    vm = _get_owned_vm(db, vm_id, user)
+    if not vm.root_password_enc:
+        raise HTTPException(status_code=404, detail="该虚拟机暂无通过平台记录的 root 密码，可点击「重置 root 密码」后查看")
+    try:
+        plaintext = decrypt_managed_secret(vm.root_password_enc, aad=f"vm:{vm.id}")
+        if not plaintext:
+            raise HTTPException(status_code=404, detail="该虚拟机暂无通过平台记录的 root 密码，可点击「重置 root 密码」后查看")
+        envelope = encrypt_secret_for_transit(
+            plaintext,
+            client_public_key_b64=payload.client_public_key,
+            aad=f"vm:{vm.id}",
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    record_audit(
+        db,
+        actor_type="admin" if user.role == "admin" else "user",
+        actor_id=user.username,
+        action="vm.read_root_password",
+        target_type="vm",
+        target_id=vm.id,
+        detail={"vmid": vm.vmid, "name": vm.name},
+        ip_address=client_ip_from_request(request),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return EncryptedSecretEnvelopeOut(**envelope)
 
 
 @router.post("/vms/{vm_id}/reset-password")

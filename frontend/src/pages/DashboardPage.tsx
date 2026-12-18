@@ -25,6 +25,7 @@ import { CreateVmModal } from '../components/CreateVmModal';
 import { ReinstallModal } from '../components/ReinstallModal';
 import { ResetPasswordModal } from '../components/ResetPasswordModal';
 import { NatManagerModal } from '../components/NatManagerModal';
+import { SecretPasswordCell } from '../components/SecretPasswordCell';
 import { copyToClipboard } from '../utils/clipboard';
 
 function formatBytes(b: number): string {
@@ -58,6 +59,7 @@ export const DashboardPage: React.FC = () => {
   const [activeJobs, setActiveJobs] = useState<Record<number, JobItem>>({});
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [busyVm, setBusyVm] = useState<number | null>(null);
+  const [refreshSeq, setRefreshSeq] = useState(0);
 
   // Modals
   const [showCreate, setShowCreate] = useState(false);
@@ -81,6 +83,7 @@ export const DashboardPage: React.FC = () => {
       setVms(vmList);
       setTemplates(tplList);
       setLimits(lim);
+      setRefreshSeq((n) => n + 1);
     } catch (err: any) {
       notify('err', err.message || '加载虚拟机列表失败');
     } finally {
@@ -358,6 +361,17 @@ export const DashboardPage: React.FC = () => {
                         <span className="text-slate-500">未映射 SSH</span>
                       )}
                     </div>
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="text-slate-500">root 密码</span>
+                      <SecretPasswordCell
+                        hasPassword={vm.has_root_password}
+                        aad={`vm:${vm.id}`}
+                        fetchEncrypted={(pub) => api.getVmRootPassword(vm.id, pub)}
+                        refreshKey={refreshSeq}
+                        emptyText="未记录（重置后可查看）"
+                        onError={(m) => notify('err', m)}
+                      />
+                    </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">已配置 NAT 规则</span>
                       <span className="text-slate-300">{vm.nat_mappings.length} 条</span>
@@ -497,6 +511,7 @@ export const DashboardPage: React.FC = () => {
           onSuccess={(msg) => {
             setResetPwdTarget(null);
             notify('ok', msg);
+            loadAll();
           }}
           onClose={() => setResetPwdTarget(null)}
         />

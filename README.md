@@ -28,7 +28,7 @@
 
 ### 4. 企业级强密码合规 & OA 签名集成 API
 - **全链路强密码校验**：至少 8 位且包含大写字母、小写字母、数字、特殊符号中的至少 3 种；Web、API、随机密码生成器与 **Ubuntu 系统层 `libpam-pwquality` (`enforce_for_root`)** 同步强制执行。
-- **受管密码双层加密查看**：经平台创建/重装/重置的 VM root 密码与 DB 实例密码在 SQLite 内通过 **AES-256-GCM + 行级 AAD** 静态加密存储；管理员后台查看/复制时按次生成 **X25519 + HKDF-SHA256 + ChaCha20-Poly1305** 临时端到端密文传输（纯 TS 实现，兼容纯内网 HTTP、禁止缓存并写审计日志）。
+- **受管密码双层加密查看**：经平台创建/重装/重置的 VM root 密码与 DB 实例密码在 SQLite 内通过 **AES-256-GCM + 行级 AAD** 静态加密存储；员工本人（在「我的云服务器」/「数据库」页）与管理员（在后台）查看/复制时均按次生成 **X25519 + HKDF-SHA256 + ChaCha20-Poly1305** 临时端到端密文传输（纯 TS 实现，兼容纯内网 HTTP、禁止个人 API Key 调取、禁止缓存并写审计日志）。
 - **个人 API Key & AI Skill 自助接入**：每位员工可自助生成个人 API Key（`pve_ak_...`，仅限操作本人名下资源，严格禁止越权与访问后台），配套标准 AI Skill（[skills/pve-cloud/](skills/pve-cloud/)，内置零依赖 CLI），可直接接入 Antigravity / Claude Code / Cursor 等 AI 助手完成全部自助运维。
 - **非公开注册 + OA 签名 API**：全面支持 **Bearer Token + HMAC-SHA256 + Timestamp + Nonce** 路径签名接口（`/api/oa/v1/employees/{employee_id}/*` 及 `full_admin` 全局管理接口），支持工号自动注册、一次性免密 SSO 登录、虚拟机/NAT/MySQL/Redis/个人 API Key 全功能对接与严格跨员工 `403` 隔离。
 

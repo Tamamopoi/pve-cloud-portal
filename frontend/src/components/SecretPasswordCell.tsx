@@ -8,6 +8,7 @@ interface Props {
   aad: string;
   fetchEncrypted: (clientPublicKeyB64: string) => Promise<EncryptedSecretEnvelope>;
   refreshKey: number;
+  emptyText?: string;
   onError?: (msg: string) => void;
 }
 
@@ -16,6 +17,7 @@ export const SecretPasswordCell: React.FC<Props> = ({
   aad,
   fetchEncrypted,
   refreshKey,
+  emptyText = '-',
   onError,
 }) => {
   const secretRef = useRef<string | null>(null);
@@ -37,7 +39,7 @@ export const SecretPasswordCell: React.FC<Props> = ({
   }, [refreshKey, aad]);
 
   if (!hasPassword) {
-    return <span className="text-slate-600 text-xs">-</span>;
+    return <span className="text-slate-500 text-xs">{emptyText}</span>;
   }
 
   const resolveSecret = async (): Promise<string> => {

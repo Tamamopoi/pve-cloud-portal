@@ -125,6 +125,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ new_password }),
     }),
+  getVmRootPassword: (vmId: number, client_public_key: string) =>
+    req<EncryptedSecretEnvelope>(`/api/v1/vms/${vmId}/root-password`, {
+      method: 'POST',
+      body: JSON.stringify({ client_public_key }),
+    }),
   deleteVm: (vmId: number) =>
     req<{ status: string; vmid: number; removed_nat_count: number }>(`/api/v1/vms/${vmId}`, {
       method: 'DELETE',
@@ -193,6 +198,11 @@ export const api = {
         body: JSON.stringify(new_password ? { new_password } : {}),
       }
     ),
+  getDbInstancePassword: (instId: number, client_public_key: string) =>
+    req<EncryptedSecretEnvelope>(`/api/v1/db/instances/${instId}/password`, {
+      method: 'POST',
+      body: JSON.stringify({ client_public_key }),
+    }),
   dbPower: (instId: number, action: 'start' | 'stop' | 'restart') =>
     req<DbInstanceItem>(`/api/v1/db/instances/${instId}/power`, {
       method: 'POST',

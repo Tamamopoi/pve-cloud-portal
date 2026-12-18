@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { DbInstanceCreatedResponse, DbInstanceItem, DbSummaryResponse } from '../types';
+import { SecretPasswordCell } from '../components/SecretPasswordCell';
 import { copyToClipboard } from '../utils/clipboard';
 import {
   formatBytes,
@@ -55,6 +56,7 @@ export const DatabasePage: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [refreshSeq, setRefreshSeq] = useState(0);
 
   // Create modal
   const [showCreate, setShowCreate] = useState(false);
@@ -102,6 +104,7 @@ export const DatabasePage: React.FC = () => {
     try {
       const res = await api.dbSummary();
       setData(res);
+      setRefreshSeq((n) => n + 1);
     } catch (e: any) {
       setErr(e.message || '加载数据库列表失败');
     } finally {
@@ -507,6 +510,17 @@ export const DatabasePage: React.FC = () => {
                     <span className="font-mono text-slate-300">
                       {isMysql ? 'root（独立实例管理员，可自由建库）' : '无用户名（仅需密码认证）'}
                     </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">{isMysql ? 'root 密码：' : '访问密码：'}</span>
+                    <SecretPasswordCell
+                      hasPassword={inst.has_password}
+                      aad={`db:${inst.id}`}
+                      fetchEncrypted={(pub) => api.getDbInstancePassword(inst.id, pub)}
+                      refreshKey={refreshSeq}
+                      emptyText="未记录（重置后可查看）"
+                      onError={(m) => setErr(m)}
+                    />
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80">
                     <div className="flex items-center gap-1.5">
